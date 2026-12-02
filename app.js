@@ -97,11 +97,38 @@
     $('#history').hidden = !list.children.length;
   }
 
-  fetch('https://api.github.com/repos/' + CONFIG.repo + '/releases?per_page=20', { headers: { Accept: 'application/vnd.github+json' } })
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function (releases) {
-      releases = releases.filter(function (r) { return !r.draft && apkOf(r); });
-      var latest = releases.filter(function (r) { return !r.prerelease; })[0];
+  var ghHeaders = { Accept: 'application/vnd.github+json' };
+  var base = 'https://api.github.com/repos/' + CONFIG.repo;
+
+  function fetchJson(url, allow404) {
+    return fetch(url, { headers: ghHeaders, cache: 'no-store' }).then(function (r) {
+      if (allow404 && r.status === 404) return null;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+
+  Promise.all([
+    fetchJson(base + '/releases/latest', true).catch(function (err) { return { _err: err }; }),
+    fetchJson(base + '/releases?per_page=20', false).catch(function (err) { return { _err: err }; })
+  ])
+    .then(function (res) {
+      var latestRes = res[0], listRes = res[1];
+      if (latestRes && latestRes._err && listRes && listRes._err) throw latestRes._err;
+
+      var releases = Array.isArray(listRes)
+        ? listRes.filter(function (r) { return !r.draft && apkOf(r); })
+        : [];
+
+      var latestFromApi = latestRes && !latestRes._err && !latestRes.draft && apkOf(latestRes)
+        ? latestRes
+        : null;
+
+      if (latestFromApi && !releases.some(function (r) { return r.id === latestFromApi.id || r.tag_name === latestFromApi.tag_name; })) {
+        releases.unshift(latestFromApi);
+      }
+
+      var latest = latestFromApi || releases.filter(function (r) { return !r.prerelease; })[0];
       if (!latest) {
         setState('none', 'First release coming soon');
         var note = $('#dl-note');
